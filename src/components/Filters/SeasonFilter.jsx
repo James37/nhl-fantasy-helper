@@ -21,6 +21,7 @@ const SeasonFilter = () => {
           size="sm"
         >
           <option value="">All</option>
+          <option value="20252026">2025-2026</option>
           <option value="20242025">2024-2025</option>
           <option value="20232024">2023-2024</option>
           <option value="20222023">2022-2023</option>

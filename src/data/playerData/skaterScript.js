@@ -3,7 +3,13 @@ import goalieAttributes from "./goalieAttributes.json" assert { type: "json" };
 import _ from "lodash";
 import { promises as fs } from "fs";
 
-const years = ["20212022", "20222023", "20232024", "20242025"];
+const years = [
+  "20212022",
+  "20222023",
+  "20232024",
+  "20242025",
+  "20252026",
+];
 
 // Base URLs for the NHL stats API endpoints for skaters and goalies
 const baseUrl = "https://api.nhle.com/stats/rest/en";
