@@ -60,6 +60,10 @@ export const formatValue = (
     );
   }
 
+  if (headerKey === "percentile" && Number.isFinite(value)) {
+    return `${value.toFixed(1)}%`;
+  }
+
   // Player Name: Clickable link
   if (headerKey === "skaterFullName") {
     return (
