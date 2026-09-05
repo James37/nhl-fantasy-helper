@@ -17,6 +17,7 @@ const SumSeasonsFilter = () => {
           onChange={() =>
             setFilterOptions({
               ...filterOptions,
+              selectedSeason: "",
               sumSeasons: !filterOptions.sumSeasons,
             })
           }

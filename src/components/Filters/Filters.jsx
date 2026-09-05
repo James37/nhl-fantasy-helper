@@ -36,7 +36,8 @@ const Filters = () => {
           filterOptions.selectedPosition === player.positionCode) &&
         (!filterOptions.selectedTeam ||
           player.currentTeamAbbrev === filterOptions.selectedTeam) &&
-        (!filterOptions.selectedSeason ||
+        (filterOptions.sumSeasons ||
+          !filterOptions.selectedSeason ||
           player.seasonId?.toString() === filterOptions.selectedSeason) &&
         player.gamesPlayed >= filterOptions.minGamesPlayed &&
         age >= filterOptions.age.min &&
@@ -48,7 +49,7 @@ const Filters = () => {
 
     setFilteredData(filtered);
     setCurrentPage(1);
-  }, [compareList, filterOptions, setCurrentPage, setFilteredData]);
+  }, [compareList, filterOptions, fullData, setCurrentPage, setFilteredData]);
 
   return (
     <Navbar expand="sm">

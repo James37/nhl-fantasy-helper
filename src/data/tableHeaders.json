@@ -17,5 +17,6 @@
   { "key": "wins", "label": "W" },
   { "key": "savePct", "label": "Sv%" },
   { "key": "goalsAgainstAverage", "label": "GAA" },
-  { "key": "zScore", "label": "Z-Score" }
+  { "key": "zScore", "label": "Z-Score" },
+  { "key": "percentile", "label": "Percentile" }
 ]

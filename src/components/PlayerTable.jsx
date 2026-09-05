@@ -77,26 +77,34 @@ const PlayerTable = () => {
                   const weightedStatKey = `${key}Weighted`;
                   acc[weightedStatKey] =
                     (acc[weightedStatKey] ?? 0) + statValue * weight;
-                  if (key === "goalsAgainst" || key === "timeOnIce") {
-                    if (acc.goalsAgainst && acc.timeOnIce) {
-                      acc.goalsAgainstAverage =
-                        (acc.goalsAgainst * 3600) / acc.timeOnIce;
-                    }
-                    acc.goalsAgainstAverageWeighted =
-                      acc.goalsAgainstAverage * weight;
-                  }
-                  if (key === "saves" || key === "shotsAgainst") {
-                    if (acc.shotsAgainst && acc.saves) {
-                      acc.savePct = acc.saves / acc.shotsAgainst;
-                    }
-                    acc.savePctWeighted = acc.savePct * weight;
-                  }
                 } else if (!Object.prototype.hasOwnProperty.call(acc, key)) {
                   acc[key] = record[key]; // Keep the original value for any other stats
                 }
               });
               return acc;
             }, {});
+
+            if (mergedData.gamesPlayed > 0) {
+              mergedData.pointsPerGame =
+                mergedData.points / mergedData.gamesPlayed;
+            }
+            if (mergedData.timeOnIce > 0) {
+              mergedData.goalsAgainstAverage =
+                (mergedData.goalsAgainst * 3600) / mergedData.timeOnIce;
+            }
+            if (mergedData.timeOnIceWeighted > 0) {
+              mergedData.goalsAgainstAverageWeighted =
+                (mergedData.goalsAgainstWeighted * 3600) /
+                mergedData.timeOnIceWeighted;
+            }
+            if (mergedData.shotsAgainst > 0) {
+              mergedData.savePct =
+                mergedData.saves / mergedData.shotsAgainst;
+            }
+            if (mergedData.shotsAgainstWeighted > 0) {
+              mergedData.savePctWeighted =
+                mergedData.savesWeighted / mergedData.shotsAgainstWeighted;
+            }
 
             return mergedData;
           })
@@ -129,6 +137,11 @@ const PlayerTable = () => {
             updatedPlayer[stat] = player[stat] / player.gamesPlayed;
           }
         });
+
+        if (updatedPlayer.gamesPlayed > 0 && updatedPlayer.points !== undefined) {
+          updatedPlayer.pointsPerGame =
+            updatedPlayer.points / updatedPlayer.gamesPlayed;
+        }
 
         return updatedPlayer;
       });
@@ -177,8 +190,9 @@ const PlayerTable = () => {
       standardDeviations: { ...playerStatStdDevs, ...goalieStatStdDevs },
     });
 
-    // Calculate z-scores and format values
-    return dataToSort
+    // Calculate z-scores before applying the search filter so search does not
+    // change the score's percentile baseline.
+    const scoredData = dataToSort
       .map((player) => {
         const zScore =
           player.positionCode === "G"
@@ -203,7 +217,38 @@ const PlayerTable = () => {
           ...player,
           zScore: zScore,
         };
-      })
+      });
+
+    const sortedScores = scoredData
+      .map((player) => player.zScore)
+      .filter((score) => Number.isFinite(score))
+      .sort((a, b) => a - b);
+    const percentileByScore = new Map();
+
+    sortedScores.forEach((score, index) => {
+      if (percentileByScore.has(score)) return;
+
+      const firstIndex = index;
+      let lastIndex = index;
+      while (
+        lastIndex + 1 < sortedScores.length &&
+        sortedScores[lastIndex + 1] === score
+      ) {
+        lastIndex++;
+      }
+
+      percentileByScore.set(
+        score,
+        ((firstIndex + lastIndex) / 2 / Math.max(sortedScores.length - 1, 1)) *
+          100
+      );
+    });
+
+    return scoredData
+      .map((player) => ({
+        ...player,
+        percentile: percentileByScore.get(player.zScore) ?? 0,
+      }))
       .filter((player) => {
         return (
           !filterOptions.searchTerm ||
@@ -255,7 +300,10 @@ const PlayerTable = () => {
         return 0;
       });
   }, [
+    compareList,
     filteredData,
+    filterOptions.searchTerm,
+    filterOptions.sumSeasons,
     scarcityFactors,
     seasonWeights,
     sortColumn,
@@ -338,6 +386,7 @@ const PlayerTable = () => {
                     </td>
                   ))}
                 <td>0</td>
+                <td>50%</td>
               </tr>
             )}
             {paginatedData.map((player, index) => (
