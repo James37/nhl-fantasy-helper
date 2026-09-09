@@ -21,17 +21,21 @@ export const handlePlayerClick = (player) => {
   window.open(url, "_blank");
 };
 
-export const calculateAge = (birthDateString) => {
-  const birthDate = new Date(birthDateString);
-  if (isNaN(birthDate)) return "N/A"; // Handle invalid dates
+export const calculateAge = (birthDateString, today = new Date()) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDateString ?? "");
+  if (!match) return Number.NaN;
 
-  const today = new Date();
-  let age = today.getFullYear() - birthDate.getFullYear();
+  const [, year, month, day] = match.map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth) {
+    return Number.NaN;
+  }
+
+  let age = today.getFullYear() - year;
 
   const hasBirthdayOccurred =
-    today.getMonth() > birthDate.getMonth() ||
-    (today.getMonth() === birthDate.getMonth() &&
-      today.getDate() >= birthDate.getDate());
+    today.getMonth() + 1 > month ||
+    (today.getMonth() + 1 === month && today.getDate() >= day);
 
   if (!hasBirthdayOccurred) {
     age--;
@@ -49,7 +53,7 @@ export const formatValue = (
   value,
   headerKey,
   compareList,
-  setCompareList
+  setCompareList,
 ) => {
   // SeasonId: Format bold for current season
   if (headerKey === "seasonId" && value) {
@@ -64,6 +68,14 @@ export const formatValue = (
     return `${value.toFixed(1)}%`;
   }
 
+  if (headerKey === "percentile" && player.isRanked === false) {
+    return "Unranked";
+  }
+
+  if (headerKey === "zScore" && player.isRanked === false) {
+    return "—";
+  }
+
   // Player Name: Clickable link
   if (headerKey === "skaterFullName") {
     return (
@@ -76,12 +88,14 @@ export const formatValue = (
   // Birthdate: Convert to age
   if (headerKey === "birthDate") {
     const calculatedAge = calculateAge(value);
+    if (!Number.isFinite(calculatedAge)) return "N/A";
+
     let ageClass =
       calculatedAge < 25
         ? "text-success"
         : calculatedAge > 29
-        ? "text-danger"
-        : "";
+          ? "text-danger"
+          : "";
 
     if (calculatedAge > 33 || calculatedAge < 23) {
       ageClass += " fw-bold";
@@ -103,8 +117,7 @@ export const formatValue = (
 
   // Compare: Checkbox for player comparison
   if (headerKey === "compare") {
-    const playerIdSeason = player.playerId + player.seasonId;
-    const checked = compareList.includes(playerIdSeason);
+    const checked = compareList.includes(player.playerId);
 
     return (
       <Form.Check
@@ -113,8 +126,8 @@ export const formatValue = (
         onChange={() => {
           setCompareList((prevList) =>
             checked
-              ? prevList.filter((id) => id !== playerIdSeason)
-              : [...prevList, playerIdSeason]
+              ? prevList.filter((id) => id !== player.playerId)
+              : [...prevList, player.playerId],
           );
         }}
       />

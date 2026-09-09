@@ -1,44 +1,38 @@
-How to Use This Script
-This script automatically downloads NHL player data (skaters and goalies) for multiple seasons from the official NHL stats API, merges different data sources, cleans it up, and saves it as JSON.
+# NHL Fantasy Helper
 
-1. Make sure you have these files:
-skaterAttributes.json — list of fields to keep for skaters.
+A React application for ranking and comparing NHL players with configurable
+category weights, season weights, position weights, and scoring
+eligibility thresholds.
 
-goalieAttributes.json — list of fields to keep for goalies.
+## Development
 
-(See examples below if you need to create them from scratch.)
+```sh
+npm ci
+npm run dev
+```
 
-2. Make sure this folder exists:
-./src/data/playerData/
-The script will save all output here.
+The Vite development server runs on port 3001. Before submitting a change, run:
 
-3. Install dependencies:
-npm install lodash
-(Uses Node’s built-in fs and fetch, so no other packages needed.)
+```sh
+npm run test
+npm run lint
+npm run build
+```
 
-4. Run the script:
-node skaterScript.js
-5. What happens when you run it:
-Fetches data for the seasons listed in years at the top of the script.
+## Player data refresh
 
-For each season:
+`npm run fetch` downloads regular-season skater and goalie data from the NHL
+Stats API for the seasons configured in
+`src/data/playerData/skaterScript.js`.
 
-Skaters → gets summary stats, bios, and realtime data
+The refresh script:
 
-Goalies → gets summary stats and bios
+- fetches paginated summary, biography, and realtime data;
+- retries transient failures;
+- merges and validates each season;
+- refuses to replace tracked datasets after incomplete or invalid responses;
+- writes datasets and missing-field reports atomically.
 
-Merges all the data into one record per player.
-
-Keeps only the attributes you listed in the JSON files.
-
-Saves:
-
-skaterData.json — all skater data by season
-
-goalieData.json — all goalie data by season
-
-playersMissingAttributes.json — skaters missing any expected fields
-
-goaliesMissingAttributes.json — goalies missing any expected fields
-
-You can now load those JSON files in your app or analysis project.
+The command uses the network and replaces large tracked JSON files. Review
+record counts, validation output, and the complete data diff before committing
+a refresh.

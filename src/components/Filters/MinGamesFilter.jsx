@@ -7,7 +7,7 @@ const MinGamesFilter = () => {
 
   return (
     <Col sm={3} lg="auto" className="mb-3">
-      <Form.Group>
+      <Form.Group controlId="minimumGamesFilter">
         <Form.Label>Min. Games Played</Form.Label>
         <Form.Control
           type="number"

@@ -7,7 +7,7 @@ const PositionFilter = () => {
 
   return (
     <Col sm={3} lg="auto" className="mb-3">
-      <Form.Group>
+      <Form.Group controlId="positionFilter">
         <Form.Label>Position</Form.Label>
         <Form.Control
           as="select"

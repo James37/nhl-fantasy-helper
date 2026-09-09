@@ -1,9 +1,23 @@
-import skaterAttributes from "./skaterAttributes.json" assert { type: "json" };
-import goalieAttributes from "./goalieAttributes.json" assert { type: "json" };
-import _ from "lodash";
-import { promises as fs } from "fs";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const years = [
+const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
+const dataDirectory = moduleDirectory;
+const skaterAttributes = JSON.parse(
+  await fs.readFile(
+    path.join(moduleDirectory, "skaterAttributes.json"),
+    "utf8",
+  ),
+);
+const goalieAttributes = JSON.parse(
+  await fs.readFile(
+    path.join(moduleDirectory, "goalieAttributes.json"),
+    "utf8",
+  ),
+);
+
+export const years = [
   "20212022",
   "20222023",
   "20232024",
@@ -11,242 +25,370 @@ const years = [
   "20252026",
 ];
 
-// Base URLs for the NHL stats API endpoints for skaters and goalies
 const baseUrl = "https://api.nhle.com/stats/rest/en";
-const baseUrlSummarySkater = baseUrl + "/skater/summary";
-const baseUrlBiosSkater = baseUrl + "/skater/bios";
-const baseUrlRealtimeSkater = baseUrl + "/skater/realtime";
-const baseUrlSummaryGoalie = baseUrl + "/goalie/summary";
-const baseUrlBiosGoalie = baseUrl + "/goalie/bios";
+const endpoints = {
+  skaterSummary: `${baseUrl}/skater/summary`,
+  skaterBios: `${baseUrl}/skater/bios`,
+  skaterRealtime: `${baseUrl}/skater/realtime`,
+  goalieSummary: `${baseUrl}/goalie/summary`,
+  goalieBios: `${baseUrl}/goalie/bios`,
+};
 
-const dataDir = "./src/data/playerData/";
-
-/**
- * Builds the NHL API URL with query parameters:
- * - start and limit for pagination
- * - sorted by playerId ascending
- * - filtered to regular season games for the specific season year
- */
-const buildApiUrl = (url, start, limit, year) => {
-  // Sort param encoded as JSON string
+// This script replaces tracked runtime data. Keep network work, validation, and
+// file replacement separate so a partial refresh cannot look successful.
+export const buildApiUrl = (url, start, limit, year) => {
   const sortParams = encodeURIComponent(
-    JSON.stringify([{ property: "playerId", direction: "ASC" }])
+    JSON.stringify([{ property: "playerId", direction: "ASC" }]),
   );
 
-  // Construct the full URL with filters for season and gameTypeId
-  // gameTypeId=2 means regular season, seasonId filters to exact season
   return `${url}?isAggregate=false&isGame=false&start=${start}&limit=${limit}&sort=${sortParams}&cayenneExp=gameTypeId=2%20and%20seasonId%3C%3D${year}%20and%20seasonId%3E%3D${year}`;
 };
 
-/**
- * Handles rate limiting from the NHL API.
- * If response status is 429 (too many requests),
- * waits for the "Retry-After" seconds (or defaults to 5s) before retrying.
- */
-const handleRateLimit = async (response) => {
-  if (response.status === 429) {
-    const retryAfter = response.headers.get("Retry-After") || 5;
-    console.log(`Rate limit hit, retrying after ${retryAfter} seconds...`);
-    await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
-    return true; // Signal to retry
-  }
-  return false;
+const wait = (milliseconds) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const getRetryDelay = (response, attempt) => {
+  const retryAfter = Number(response?.headers?.get("Retry-After"));
+  return Number.isFinite(retryAfter) && retryAfter >= 0
+    ? retryAfter * 1000
+    : 500 * 2 ** attempt;
 };
 
-/**
- * Fetches data from the NHL API in a paginated way.
- * Continues to fetch until a page returns fewer than `limit` results,
- * indicating no more data available.
- */
-const fetchData = async (url, year) => {
-  let data = [];
-  let start = 0;
-  const limit = 100; // Batch size for each API call
-  let hasMore = true;
+const getRequestLabel = (url, year) => {
+  const endpoint = new URL(url).pathname
+    .replace("/stats/rest/en/", "")
+    .replace(/^\//, "");
+  return `${endpoint} ${year}`;
+};
 
-  try {
-    while (hasMore) {
-      // Build API URL for current page
-      const apiUrl = buildApiUrl(url, start, limit, year);
-      const response = await fetch(apiUrl);
+const fetchPage = async (
+  apiUrl,
+  { fetchImpl, maxRetries, sleepImpl, logger, requestLabel },
+) => {
+  let lastError;
 
-      // Check and handle rate limiting; if hit, retry the loop iteration
-      if (await handleRateLimit(response)) continue;
+  // Retry transient failures only. Client errors usually mean the request is
+  // invalid and should fail immediately instead of repeatedly hitting the API.
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const response = await fetchImpl(apiUrl);
+      const retryable = response.status === 429 || response.status >= 500;
 
-      if (!response.ok) {
-        throw new Error(`Failed to fetch data from ${apiUrl}`);
+      if (!response.ok && !retryable) {
+        const error = new Error(
+          `NHL API returned ${response.status} for ${apiUrl}`,
+        );
+        error.retryable = false;
+        throw error;
       }
 
-      // Parse JSON and append current batch of data
-      const result = await response.json();
-      data = [...data, ...result.data];
+      if (retryable) {
+        if (attempt === maxRetries) {
+          throw new Error(
+            `NHL API remained unavailable after ${maxRetries + 1} attempts for ${apiUrl}`,
+          );
+        }
+        logger.warn(
+          `[retry] ${requestLabel}: attempt ${attempt + 2}/${maxRetries + 1} after HTTP ${response.status}`,
+        );
+        await sleepImpl(getRetryDelay(response, attempt));
+        continue;
+      }
 
-      // Prepare for next page
-      start += limit;
-      // If less than limit returned, we reached the last page
-      hasMore = result.data.length === limit;
+      const result = await response.json();
+      if (!Array.isArray(result.data)) {
+        throw new Error(
+          `NHL API response did not contain a data array for ${apiUrl}`,
+        );
+      }
+      return result.data;
+    } catch (error) {
+      lastError = error;
+      if (error.retryable === false) throw error;
+      if (attempt === maxRetries) break;
+      logger.warn(
+        `[retry] ${requestLabel}: attempt ${attempt + 2}/${maxRetries + 1} after ${error.message}`,
+      );
+      await sleepImpl(500 * 2 ** attempt);
     }
-  } catch (error) {
-    console.error(`Error fetching data for year ${year}:`, error);
   }
 
-  return data;
+  throw lastError;
 };
 
-/**
- * Merges the summary, bios, and realtime data for skaters,
- * keyed by playerId, into unified player objects.
- * Filters each player to only keep desired attributes.
- */
-const mergeDataByPlayerId = (summaryData, biosData, realtimeData) => {
-  // Create lookup objects keyed by playerId for fast merging
-  const lookupSummary = _.keyBy(summaryData, "playerId");
-  const lookupBios = _.keyBy(biosData, "playerId");
-  const lookupRealtime = _.keyBy(realtimeData, "playerId");
+export const fetchData = async (
+  url,
+  year,
+  {
+    fetchImpl = fetch,
+    limit = 100,
+    maxRetries = 3,
+    sleepImpl = wait,
+    logger = console,
+  } = {},
+) => {
+  const data = [];
+  const requestLabel = getRequestLabel(url, year);
 
-  // Merge all three data sources per playerId into one object per player
-  // lodash.merge merges deeply, prioritizing later objects (realtime, bios override summary)
-  const mergedData = Object.values(
-    _.merge({}, lookupSummary, lookupRealtime, lookupBios)
+  // Fetch every page or reject. Returning pages collected before a failure
+  // could replace a complete checked-in dataset with a truncated one.
+  for (let start = 0; ; start += limit) {
+    const page = await fetchPage(buildApiUrl(url, start, limit, year), {
+      fetchImpl,
+      maxRetries,
+      sleepImpl,
+      logger,
+      requestLabel,
+    });
+    data.push(...page);
+    if (page.length < limit) return data;
+  }
+};
+
+const indexByPlayerId = (players) =>
+  new Map(players.map((player) => [player.playerId, player]));
+
+const pickAttributes = (player, attributes) =>
+  Object.fromEntries(
+    attributes
+      .filter((attribute) => Object.hasOwn(player, attribute))
+      .map((attribute) => [attribute, player[attribute]]),
   );
 
-  // Filter each player object to only include specified skaterAttributes
-  return mergedData.map((playerData) => _.pick(playerData, skaterAttributes));
+const mergePlayerSources = (...sources) => {
+  const lookups = sources.map(indexByPlayerId);
+  const playerIds = new Set(lookups.flatMap((lookup) => [...lookup.keys()]));
+
+  // Later sources win when fields overlap. Callers choose that precedence, and
+  // the role-specific merge functions then keep only approved output fields.
+  return [...playerIds].map((playerId) =>
+    Object.assign({}, ...lookups.map((lookup) => lookup.get(playerId) ?? {})),
+  );
 };
 
-/**
- * Merges the summary and bios data for goalies,
- * keyed by playerId, into unified player objects.
- * Also renames goalieFullName to skaterFullName for consistency,
- * and sets positionCode to "G" (goalie).
- */
-const mergeGoalieDataByPlayerId = (summaryData, biosData) => {
-  const lookupSummary = _.keyBy(summaryData, "playerId");
-  const lookupBios = _.keyBy(biosData, "playerId");
+export const mergeDataByPlayerId = (summaryData, biosData, realtimeData) =>
+  mergePlayerSources(summaryData, realtimeData, biosData).map((player) =>
+    pickAttributes(player, skaterAttributes),
+  );
 
-  const mergedData = Object.values(_.merge({}, lookupSummary, lookupBios));
-
-  return mergedData.map((playerData) => ({
-    ..._.pick(playerData, goalieAttributes),
-    skaterFullName: playerData.goalieFullName, // unify name property with skaters
-    positionCode: "G", // mark as goalie
+export const mergeGoalieDataByPlayerId = (summaryData, biosData) => {
+  return mergePlayerSources(summaryData, biosData).map((playerData) => ({
+    ...pickAttributes(playerData, goalieAttributes),
+    skaterFullName: playerData.goalieFullName,
+    positionCode: "G",
   }));
 };
 
-/**
- * Given a player object and a list of required attributes,
- * returns a list of attributes that are missing in the player object.
- */
-const findMissingAttributes = (player, attributes) => {
-  return attributes.filter((attribute) => !Object.hasOwn(player, attribute));
+export const findMissingAttributes = (player, attributes) =>
+  attributes.filter((attribute) => !Object.hasOwn(player, attribute));
+
+const numericAttributes = {
+  skater: [
+    "playerId",
+    "seasonId",
+    "gamesPlayed",
+    "goals",
+    "assists",
+    "points",
+    "ppPoints",
+    "shots",
+    "hits",
+    "blockedShots",
+  ],
+  goalie: [
+    "playerId",
+    "seasonId",
+    "gamesPlayed",
+    "wins",
+    "goalsAgainst",
+    "goalsAgainstAverage",
+    "saves",
+    "shotsAgainst",
+    "timeOnIce",
+  ],
 };
 
-/**
- * Saves data as pretty-printed JSON to disk.
- * Logs success or errors.
- */
-const saveJson = async (fileName, data) => {
-  try {
-    await fs.writeFile(fileName, JSON.stringify(data, null, 2));
-    console.log(`Data written to ${fileName}`);
-  } catch (error) {
-    console.error(`Error writing file ${fileName}:`, error);
+export const validateSeasonData = (
+  players,
+  year,
+  { isGoalie = false } = {},
+) => {
+  const role = isGoalie ? "goalie" : "skater";
+  const attributes = isGoalie ? goalieAttributes : skaterAttributes;
+  const errors = [];
+  const ids = new Set();
+
+  // Any empty result, schema drift, invalid number, wrong season, or duplicate
+  // ID makes the complete refresh unsafe to publish.
+  if (!Array.isArray(players) || players.length === 0) {
+    return [`${role} ${year}: dataset is empty`];
   }
+
+  players.forEach((player, index) => {
+    const label = `${role} ${year} row ${index}`;
+    const missing = findMissingAttributes(player, attributes);
+    if (missing.length) {
+      errors.push(`${label}: missing ${missing.join(", ")}`);
+    }
+
+    numericAttributes[role].forEach((attribute) => {
+      if (!Number.isFinite(player[attribute])) {
+        errors.push(`${label}: ${attribute} is not finite`);
+      }
+    });
+
+    if (
+      isGoalie &&
+      player.savePct !== null &&
+      !Number.isFinite(player.savePct)
+    ) {
+      errors.push(`${label}: savePct is invalid`);
+    }
+    if (isGoalie && player.savePct === null && player.shotsAgainst > 0) {
+      errors.push(`${label}: savePct is missing despite recorded shots`);
+    }
+    if (player.seasonId?.toString() !== year) {
+      errors.push(`${label}: seasonId does not match requested season`);
+    }
+    if (ids.has(player.playerId)) {
+      errors.push(`${label}: duplicate playerId ${player.playerId}`);
+    }
+    ids.add(player.playerId);
+  });
+
+  return errors;
 };
 
-/**
- * Fetches, merges, and processes player data for a given year.
- * Supports skaters or goalies depending on `isGoalie` flag.
- */
-const processYearData = async (year, isGoalie = false) => {
-  console.log(
-    `Fetching data for ${isGoalie ? "goalies" : "skaters"} in ${year}...`
-  );
-
-  // Fetch summary and bios concurrently
+const processYearData = async (year, isGoalie, fetchOptions) => {
+  // Independent endpoints may load together, but a season is incomplete until
+  // all of its required sources have succeeded and been merged.
   const [summaryData, biosData] = await Promise.all([
-    fetchData(isGoalie ? baseUrlSummaryGoalie : baseUrlSummarySkater, year),
-    fetchData(isGoalie ? baseUrlBiosGoalie : baseUrlBiosSkater, year),
+    fetchData(
+      isGoalie ? endpoints.goalieSummary : endpoints.skaterSummary,
+      year,
+      fetchOptions,
+    ),
+    fetchData(
+      isGoalie ? endpoints.goalieBios : endpoints.skaterBios,
+      year,
+      fetchOptions,
+    ),
   ]);
 
-  let mergedData;
   if (isGoalie) {
-    // For goalies, just merge summary and bios
-    mergedData = mergeGoalieDataByPlayerId(summaryData, biosData);
-  } else {
-    // For skaters, also fetch realtime data and merge all three
-    const realtimeData = await fetchData(baseUrlRealtimeSkater, year);
-    mergedData = mergeDataByPlayerId(summaryData, biosData, realtimeData);
+    return mergeGoalieDataByPlayerId(summaryData, biosData);
   }
 
-  console.log(
-    `Fetched ${mergedData.length} records for ${
-      isGoalie ? "goalies" : "skaters"
-    } in ${year}`
+  const realtimeData = await fetchData(
+    endpoints.skaterRealtime,
+    year,
+    fetchOptions,
   );
-  return mergedData;
+  return mergeDataByPlayerId(summaryData, biosData, realtimeData);
 };
 
-/**
- * Processes all years in the `years` array for either skaters or goalies.
- * Collects all processed data by year, and tracks players missing attributes.
- * Saves both the combined player data and missing attribute info to JSON files.
- */
-const processAllYears = async (isGoalie = false) => {
-  const finalData = {};
-  const playersMissingAttributes = [];
+export const processAllYears = async (isGoalie = false, fetchOptions) => {
+  const data = {};
+  const missingAttributes = [];
+  const logger = fetchOptions?.logger ?? console;
+  const role = isGoalie ? "goalie" : "skater";
 
+  // Build and validate the complete in-memory replacement before writing files.
   for (const year of years) {
-    // Fetch and process data for a single year
-    const yearData = await processYearData(year, isGoalie);
-    finalData[year.substring(0, 4)] = yearData; // Key by starting year, e.g. "2021"
+    logger.log(`[${role}] ${year}: fetching`);
+    const yearData = await processYearData(year, isGoalie, fetchOptions);
+    const errors = validateSeasonData(yearData, year, { isGoalie });
+    if (errors.length) {
+      throw new Error(
+        `Refusing to replace player data:\n${errors.slice(0, 25).join("\n")}`,
+      );
+    }
+    logger.log(`[${role}] ${year}: validated ${yearData.length} records`);
 
-    // Check for missing attributes per player for data quality
-    const attributesToKeep = isGoalie ? goalieAttributes : skaterAttributes;
+    data[year.slice(0, 4)] = yearData;
+    const expectedAttributes = isGoalie ? goalieAttributes : skaterAttributes;
     yearData.forEach((player) => {
-      const missingAttributes = findMissingAttributes(player, attributesToKeep);
-      if (missingAttributes.length > 0) {
-        playersMissingAttributes.push({
-          player,
-          missingAttributes,
-        });
+      const missing = findMissingAttributes(player, expectedAttributes);
+      if (missing.length) {
+        missingAttributes.push({ player, missingAttributes: missing });
       }
     });
   }
 
-  // Save combined player data to disk
-  const outputFileName = isGoalie
-    ? `${dataDir}goalieData.json`
-    : `${dataDir}skaterData.json`;
-  await saveJson(outputFileName, finalData);
-
-  // Save info on players missing attributes for later inspection
-  if (playersMissingAttributes.length > 0) {
-    const missingFileName = isGoalie
-      ? `${dataDir}goaliesMissingAttributes.json`
-      : `${dataDir}playersMissingAttributes.json`;
-
-    await saveJson(missingFileName, playersMissingAttributes);
-    console.log(
-      `${playersMissingAttributes.length} players missing attributes found and saved.`
-    );
-  }
+  return { data, missingAttributes };
 };
 
-/**
- * Main runner that triggers skater and goalie data processing concurrently.
- * Wraps in try/catch for top-level error handling.
- */
-const runBothScripts = async () => {
+export const writeJsonAtomic = async (fileName, data, fileSystem = fs) => {
+  // Write beside the destination, then rename. A failed write or rename leaves
+  // the existing tracked file intact and removes the temporary file.
+  const temporaryFile = `${fileName}.${process.pid}.${Date.now()}.tmp`;
   try {
-    const skaterPromise = processAllYears(false); // Process skaters
-    const goaliePromise = processAllYears(true); // Process goalies
-
-    await Promise.all([skaterPromise, goaliePromise]);
+    await fileSystem.writeFile(temporaryFile, JSON.stringify(data, null, 2));
+    await fileSystem.rename(temporaryFile, fileName);
   } catch (error) {
-    console.error("Error processing data:", error);
+    await fileSystem.unlink(temporaryFile).catch(() => {});
+    throw error;
   }
 };
 
-// Start the script
-runBothScripts().catch(console.error);
+const countSeasonRecords = (data) =>
+  Object.values(data).reduce((total, records) => total + records.length, 0);
+
+const writeOutput = async (fileName, data, recordCount, logger) => {
+  const label = path.basename(fileName);
+  logger.log(`[write] ${label}: writing ${recordCount} records`);
+  await writeJsonAtomic(fileName, data);
+  logger.log(`[write] ${label}: complete`);
+};
+
+export const refreshPlayerData = async (fetchOptions = {}) => {
+  const logger = fetchOptions.logger ?? console;
+  logger.log("Starting NHL player data refresh");
+
+  // Both roles must finish fetching and validation before output begins. The
+  // missing-field reports come from that same validated snapshot.
+  const [skaters, goalies] = await Promise.all([
+    processAllYears(false, fetchOptions),
+    processAllYears(true, fetchOptions),
+  ]);
+
+  const outputs = [
+    ["skaterData.json", skaters.data, countSeasonRecords(skaters.data)],
+    ["goalieData.json", goalies.data, countSeasonRecords(goalies.data)],
+    [
+      "playersMissingAttributes.json",
+      skaters.missingAttributes,
+      skaters.missingAttributes.length,
+    ],
+    [
+      "goaliesMissingAttributes.json",
+      goalies.missingAttributes,
+      goalies.missingAttributes.length,
+    ],
+  ];
+
+  await Promise.all(
+    outputs.map(([fileName, data, recordCount]) =>
+      writeOutput(
+        path.join(dataDirectory, fileName),
+        data,
+        recordCount,
+        logger,
+      ),
+    ),
+  );
+
+  logger.log("NHL player data refresh complete");
+};
+
+const isMainModule =
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (isMainModule) {
+  // A nonzero exit makes refresh failures visible to shell scripts and CI.
+  refreshPlayerData().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

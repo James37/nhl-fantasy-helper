@@ -2,14 +2,19 @@ import { Button, FormControl } from "react-bootstrap";
 import { PlayerTableContext } from "../context/PlayerTableContext";
 import { useContext } from "react";
 
-const Pagination = ({ sortedData }) => {
-  const { pageSize, setPageSize, currentPage, setCurrentPage } =
+const Pagination = ({ sortedData, currentPage }) => {
+  const { pageSize, setPageSize, setCurrentPage } =
     useContext(PlayerTableContext);
 
-  const totalPages = Math.ceil(sortedData.length / pageSize);
+  const totalPages = sortedData.length
+    ? Math.ceil(sortedData.length / pageSize)
+    : 0;
 
   const handlePageSizeChange = (e) => {
-    setPageSize(parseInt(e.target.value));
+    const nextPageSize = Number(e.target.value);
+    if (!Number.isInteger(nextPageSize) || nextPageSize < 1) return;
+
+    setPageSize(nextPageSize);
     setCurrentPage(1);
   };
 
@@ -28,7 +33,7 @@ const Pagination = ({ sortedData }) => {
       <div className="d-flex align-items-center">
         <Button
           onClick={() => setCurrentPage(currentPage - 1)}
-          disabled={currentPage === 1}
+          disabled={currentPage <= 1}
           size="sm"
           variant="outline-primary"
         >
@@ -41,7 +46,7 @@ const Pagination = ({ sortedData }) => {
 
         <Button
           onClick={() => setCurrentPage(currentPage + 1)}
-          disabled={currentPage === totalPages}
+          disabled={totalPages === 0 || currentPage >= totalPages}
           size="sm"
           variant="outline-primary"
         >

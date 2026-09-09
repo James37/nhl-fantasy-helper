@@ -7,18 +7,17 @@ const SumSeasonsFilter = () => {
 
   return (
     <Col sm={3} lg="auto" className="mb-3">
-      <Form.Group controlId="sumSeasons">
+      <Form.Group controlId="sumSeasonsToggle">
         <Form.Label>Sum Seasons</Form.Label>
         <Form.Switch
           type="switch"
           id="sumSeasonsToggle"
           label=""
           checked={filterOptions.sumSeasons}
-          onChange={() =>
+          onChange={(event) =>
             setFilterOptions({
               ...filterOptions,
-              selectedSeason: "",
-              sumSeasons: !filterOptions.sumSeasons,
+              sumSeasons: event.target.checked,
             })
           }
         />

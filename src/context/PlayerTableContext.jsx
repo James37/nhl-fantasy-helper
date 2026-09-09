@@ -1,7 +1,8 @@
 import { createContext, useState, useMemo } from "react";
 import skaterData from "../data/playerData/skaterData.json";
 import goalieData from "../data/playerData/goalieData.json";
-import defaultScarcityFactors from "../data/defaultScarcityFactors.json";
+import defaultPositionMultipliers from "../data/defaultPositionMultipliers.json";
+import defaultRankingEligibility from "../data/defaultRankingEligibility.json";
 import defaultSeasonWeights from "../data/defaultSeasonWeights.json";
 import defaultWeights from "../data/defaultWeights.json";
 
@@ -10,9 +11,11 @@ const PlayerTableContext = createContext();
 const PlayerTableProvider = ({ children }) => {
   const [pageSize, setPageSize] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
-  const [statsPerGame, setStatsPerGame] = useState(false);
-  const [scarcityFactors, setScarcityFactors] = useState(
-    defaultScarcityFactors
+  const [positionMultipliers, setPositionMultipliers] = useState(
+    defaultPositionMultipliers,
+  );
+  const [rankingEligibility, setRankingEligibility] = useState(
+    defaultRankingEligibility,
   );
   const [seasonWeights, setSeasonWeights] = useState(defaultSeasonWeights);
   const [weights, setWeights] = useState(defaultWeights);
@@ -25,6 +28,7 @@ const PlayerTableProvider = ({ children }) => {
     selectedSeason: "20252026",
     compareSelected: false,
     sumSeasons: false,
+    statsPerGame: false,
     age: {
       min: 18,
       max: 45,
@@ -33,21 +37,11 @@ const PlayerTableProvider = ({ children }) => {
 
   const fullData = useMemo(
     () => [
-      ...skaterData["2021"],
-      ...skaterData["2022"],
-      ...skaterData["2023"],
-      ...skaterData["2024"],
-      ...skaterData["2025"],
-      ...goalieData["2021"],
-      ...goalieData["2022"],
-      ...goalieData["2023"],
-      ...goalieData["2024"],
-      ...goalieData["2025"],
+      ...Object.values(skaterData).flat(),
+      ...Object.values(goalieData).flat(),
     ],
-    []
+    [],
   );
-
-  const [filteredData, setFilteredData] = useState(fullData);
 
   const contextValue = useMemo(
     () => ({
@@ -56,13 +50,11 @@ const PlayerTableProvider = ({ children }) => {
       currentPage,
       setCurrentPage,
       fullData,
-      filteredData,
-      setFilteredData,
-      statsPerGame,
-      setStatsPerGame,
-      scarcityFactors,
+      positionMultipliers,
       weights,
-      setScarcityFactors,
+      setPositionMultipliers,
+      rankingEligibility,
+      setRankingEligibility,
       seasonWeights,
       setSeasonWeights,
       setWeights,
@@ -75,14 +67,13 @@ const PlayerTableProvider = ({ children }) => {
       pageSize,
       currentPage,
       fullData,
-      filteredData,
-      statsPerGame,
-      scarcityFactors,
+      positionMultipliers,
+      rankingEligibility,
       weights,
       seasonWeights,
       filterOptions,
       compareList,
-    ]
+    ],
   );
 
   return (

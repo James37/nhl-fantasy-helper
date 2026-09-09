@@ -8,7 +8,7 @@ const AgeFilter = () => {
 
   return (
     <Col sm={3} lg="auto" className="mb-3">
-      <Form.Group>
+      <Form.Group controlId="age-dropdown">
         <Form.Label>Age</Form.Label>
         <Dropdown
           show={showDropdown}

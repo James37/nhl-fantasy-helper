@@ -7,17 +7,17 @@ const CompareSelectedFilter = () => {
 
   return (
     <Col sm={3} lg="auto" className="mb-3">
-      <Form.Group controlId="compareSelected">
+      <Form.Group controlId="compareSelectedToggle">
         <Form.Label>Compare Selected</Form.Label>
         <Form.Switch
           type="switch"
           id="compareSelectedToggle"
           label=""
           checked={filterOptions.compareSelected}
-          onChange={() =>
+          onChange={(event) =>
             setFilterOptions({
               ...filterOptions,
-              compareSelected: !filterOptions.compareSelected,
+              compareSelected: event.target.checked,
             })
           }
         />

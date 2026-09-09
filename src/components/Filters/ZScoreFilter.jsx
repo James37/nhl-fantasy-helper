@@ -1,124 +1,161 @@
-import { useState, useContext } from "react";
+import { useContext, useState } from "react";
 import {
-  Modal,
+  Alert,
   Button,
-  Form,
-  Row,
   Col,
-  Tooltip,
-  OverlayTrigger,
   Container,
+  Form,
+  Modal,
+  OverlayTrigger,
+  Row,
+  Tooltip,
 } from "react-bootstrap";
 import headers from "../../data/tableHeaders.json";
-import { PlayerTableContext } from "../../context/PlayerTableContext";
-import { getShortFormSeason } from "../../util/utilFunctions";
-import defaultScarcityFactors from "../../data/defaultScarcityFactors.json";
+import defaultPositionMultipliers from "../../data/defaultPositionMultipliers.json";
+import defaultRankingEligibility from "../../data/defaultRankingEligibility.json";
 import defaultSeasonWeights from "../../data/defaultSeasonWeights.json";
 import defaultWeights from "../../data/defaultWeights.json";
+import { PlayerTableContext } from "../../context/PlayerTableContext";
+import { getShortFormSeason } from "../../util/utilFunctions";
+import { validateRankingSettings } from "../../util/rankingPipeline";
+
+// Number inputs expose strings. Convert the complete draft only when Apply is
+// clicked so incomplete edits never leak into live ranking settings.
+const toNumbers = (values) =>
+  Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [key, Number(value)]),
+  );
+
+const getNumericSettings = (draft) => ({
+  weights: {
+    skater: toNumbers(draft.weights.skater),
+    goalie: toNumbers(draft.weights.goalie),
+  },
+  seasonWeights: toNumbers(draft.seasonWeights),
+  positionMultipliers: toNumbers(draft.positionMultipliers),
+  eligibility: toNumbers(draft.eligibility),
+});
 
 const ZScoreFilter = () => {
   const [showModal, setShowModal] = useState(false);
-
+  const [errors, setErrors] = useState([]);
   const {
-    scarcityFactors,
+    positionMultipliers,
     weights,
-    setScarcityFactors,
+    setPositionMultipliers,
     setWeights,
     seasonWeights,
     setSeasonWeights,
+    rankingEligibility,
+    setRankingEligibility,
   } = useContext(PlayerTableContext);
+  const [draft, setDraft] = useState({
+    positionMultipliers,
+    weights,
+    seasonWeights,
+    eligibility: rankingEligibility,
+  });
 
-  const [updatedScarcityFactors, setUpdatedScarcityFactors] =
-    useState(scarcityFactors);
-  const [updatedWeights, setUpdatedWeights] = useState(weights);
-  const [updatedSeasonWeights, setUpdatedSeasonWeights] =
-    useState(seasonWeights);
-
-  const handleChange = (e, type, position, stat) => {
-    const value = e.target.value;
-    if (type === "scarcityFactors") {
-      setUpdatedScarcityFactors((prev) => ({ ...prev, [position]: value }));
-    } else if (type === "weights") {
-      setUpdatedWeights((prev) => ({
-        ...prev,
-        [position]: { ...prev[position], [stat]: value },
-      }));
-    } else if (type === "seasonWeights") {
-      setUpdatedSeasonWeights((prev) => ({
-        ...prev,
-        [position]: value,
-      }));
-    }
+  const openModal = () => {
+    // Each open starts from the committed settings. This is what makes Cancel
+    // and the modal close button discard edits from the previous session.
+    setDraft({
+      positionMultipliers,
+      weights,
+      seasonWeights,
+      eligibility: rankingEligibility,
+    });
+    setErrors([]);
+    setShowModal(true);
   };
 
-  const handleBlur = (type, position, stat) => {
-    if (type === "weights") {
-      setUpdatedWeights((prev) => ({
-        ...prev,
-        [position]: {
-          ...prev[position],
-          [stat]: prev[position][stat] || "0",
-        },
-      }));
-    } else if (type === "scarcityFactors") {
-      setUpdatedScarcityFactors((prev) => ({
-        ...prev,
-        [position]: prev[position] || "0",
-      }));
-    } else if (type === "seasonWeights") {
-      setUpdatedSeasonWeights((prev) => ({
-        ...prev,
-        [position]: prev[position] || "0",
-      }));
-    }
+  // Supports both flat settings and role-nested category weights without
+  // mutating the objects currently used by the ranking pipeline.
+  const updateDraft = (section, key, value, role) => {
+    setDraft((current) => {
+      if (role) {
+        return {
+          ...current,
+          [section]: {
+            ...current[section],
+            [role]: {
+              ...current[section][role],
+              [key]: value,
+            },
+          },
+        };
+      }
+
+      return {
+        ...current,
+        [section]: { ...current[section], [key]: value },
+      };
+    });
   };
 
   const applyChanges = () => {
-    setScarcityFactors(updatedScarcityFactors);
-    setWeights(updatedWeights);
-    setSeasonWeights(updatedSeasonWeights);
+    const numericSettings = getNumericSettings(draft);
+    const validationErrors = validateRankingSettings(numericSettings);
+
+    if (validationErrors.length) {
+      setErrors(validationErrors);
+      return;
+    }
+
+    // Commit every validated section together so the table never observes a
+    // partially applied combination of settings.
+    setPositionMultipliers(numericSettings.positionMultipliers);
+    setWeights(numericSettings.weights);
+    setSeasonWeights(numericSettings.seasonWeights);
+    setRankingEligibility(numericSettings.eligibility);
     setShowModal(false);
   };
 
-  // Function to reset to default values
   const resetToDefaults = () => {
-    setUpdatedScarcityFactors(defaultScarcityFactors);
-    setUpdatedWeights(defaultWeights);
-    setUpdatedSeasonWeights(defaultSeasonWeights);
+    // Reset changes the draft only; the user must still choose Apply.
+    setDraft({
+      positionMultipliers: defaultPositionMultipliers,
+      weights: defaultWeights,
+      seasonWeights: defaultSeasonWeights,
+      eligibility: defaultRankingEligibility,
+    });
+    setErrors([]);
   };
 
+  // The tooltip summarizes committed values, not unfinished modal edits.
   const tooltip = (
     <Tooltip>
       <div className="my-4">
-        <div className="fw-bold mb-1">Scarcity</div>
-        {Object.entries(updatedScarcityFactors)
-          .map(([position, value]) => {
-            const header = headers.find((header) => header.key === position);
-            return `${header ? header.label : position}: ${value}`;
-          })
+        <div className="fw-bold mb-1">Scoring Eligibility</div>
+        Skaters: {rankingEligibility.skaterMinGames}+ GP, Goalies:{" "}
+        {rankingEligibility.goalieMinGames}+ GP
+        <hr />
+        <div className="fw-bold mb-1">Position Weights</div>
+        {Object.entries(positionMultipliers)
+          .map(([position, value]) => `${position}: ${value}`)
           .join(", ")}
         <hr />
-        <div className="fw-bold mb-1">Skater</div>
-        {Object.entries(updatedWeights.skater)
+        <div className="fw-bold mb-1">Skater Stats</div>
+        {Object.entries(weights.skater)
           .map(([stat, value]) => {
-            const header = headers.find((header) => header.key === stat);
-            return `${header ? header.label : stat}: ${value}`;
+            const header = headers.find((item) => item.key === stat);
+            return `${header?.label || stat}: ${value}`;
           })
           .join(", ")}
         <hr />
-        <div className="fw-bold mb-1">Goalie</div>
-        {Object.entries(updatedWeights.goalie)
+        <div className="fw-bold mb-1">Goalie Stats</div>
+        {Object.entries(weights.goalie)
           .map(([stat, value]) => {
-            const header = headers.find((header) => header.key === stat);
-            return `${header ? header.label : stat}: ${value}`;
+            const header = headers.find((item) => item.key === stat);
+            return `${header?.label || stat}: ${value}`;
           })
           .join(", ")}
         <hr />
-        <div className="fw-bold mb-1">Season</div>
-        {Object.entries(updatedSeasonWeights)
-          .map(([season, value]) => {
-            return `${getShortFormSeason(season)}: ${value}`;
-          })
+        <div className="fw-bold mb-1">Season Weights</div>
+        {Object.entries(seasonWeights)
+          .map(
+            ([season, value]) => `${getShortFormSeason(season)}: ${value}`,
+          )
           .join(", ")}
       </div>
     </Tooltip>
@@ -131,11 +168,7 @@ const ZScoreFilter = () => {
           <Form.Group controlId="zScoreFilter">
             <Form.Label>Z-Score</Form.Label>
             <div>
-              <Button
-                variant="outline-primary"
-                size="sm"
-                onClick={() => setShowModal(true)}
-              >
+              <Button variant="outline-primary" size="sm" onClick={openModal}>
                 Customize
               </Button>
             </div>
@@ -143,64 +176,99 @@ const ZScoreFilter = () => {
         </Col>
       </OverlayTrigger>
 
-      <Modal
-        show={showModal}
-        onHide={() => {
-          applyChanges(); // Apply changes when the modal is closed
-        }}
-        size="lg"
-      >
+      <Modal show={showModal} onHide={() => setShowModal(false)} size="lg">
         <Modal.Header closeButton>Z-Score Weights</Modal.Header>
         <Modal.Body>
           <Container>
+            {errors.length > 0 && (
+              <Alert variant="danger">
+                {errors.map((error) => (
+                  <div key={error}>{error}</div>
+                ))}
+              </Alert>
+            )}
+
             <Form className="my-2">
               <Row className="mb-4">
                 <Col>
-                  <Form.Group controlId="scarcityFactors">
-                    <Form.Label className="fw-bold mb-3">
-                      Position Scarcity
-                    </Form.Label>
-                    <Row>
-                      {Object.keys(updatedScarcityFactors).map((position) => (
-                        <Col key={position} className="mb-4">
-                          <Form.Group controlId={`scarcity-${position}`}>
-                            <Form.Label>
-                              {headers.find((header) => header.key === position)
-                                ?.label || position}
-                            </Form.Label>
-                            <Form.Control
-                              type="number"
-                              size="sm"
-                              placeholder={`Enter Scarcity Factor for ${
-                                headers.find(
-                                  (header) => header.key === position
-                                )?.label || position
-                              }`}
-                              value={updatedScarcityFactors[position]}
-                              onChange={(e) =>
-                                handleChange(e, "scarcityFactors", position)
-                              }
-                              onBlur={() =>
-                                handleBlur("scarcityFactors", position)
-                              }
-                            />
-                          </Form.Group>
-                        </Col>
-                      ))}
-                    </Row>
-                  </Form.Group>
+                  <Form.Label className="fw-bold mb-3">
+                    Scoring Eligibility
+                  </Form.Label>
+                  <Row>
+                    {[
+                      ["skaterMinGames", "Skater Min. GP"],
+                      ["goalieMinGames", "Goalie Min. GP"],
+                    ].map(([key, label]) => (
+                      <Col key={key} className="mb-4">
+                        <Form.Group controlId={key}>
+                          <Form.Label>{label}</Form.Label>
+                          <Form.Control
+                            type="number"
+                            size="sm"
+                            min="0"
+                            step="1"
+                            value={draft.eligibility[key]}
+                            onChange={(event) =>
+                              updateDraft(
+                                "eligibility",
+                                key,
+                                event.target.value,
+                              )
+                            }
+                          />
+                        </Form.Group>
+                      </Col>
+                    ))}
+                  </Row>
                 </Col>
               </Row>
+
               <Row className="mb-4">
                 <Col>
-                  <Form.Group controlId="skaterWeights">
-                    <Form.Label className="fw-bold mb-3">
-                      Skater Stats
+                  <Form.Label className="fw-bold mb-3">
+                    Position Weights
+                  </Form.Label>
+                  <Row>
+                    {Object.keys(draft.positionMultipliers).map((position) => (
+                      <Col key={position} className="mb-4">
+                        <Form.Group controlId={`multiplier-${position}`}>
+                          <Form.Label>{position}</Form.Label>
+                          <Form.Control
+                            type="number"
+                            size="sm"
+                            min="0"
+                            step="any"
+                            value={draft.positionMultipliers[position]}
+                            onChange={(event) =>
+                              updateDraft(
+                                "positionMultipliers",
+                                position,
+                                event.target.value,
+                              )
+                            }
+                          />
+                        </Form.Group>
+                      </Col>
+                    ))}
+                  </Row>
+                </Col>
+              </Row>
+
+              {["skater", "goalie"].map((role) => (
+                <Row className="mb-4" key={role}>
+                  <Col>
+                    <Form.Label className="fw-bold mb-3 text-capitalize">
+                      {role} Stats
                     </Form.Label>
                     <Row>
-                      {Object.keys(updatedWeights.skater).map((stat) => (
-                        <Col key={stat} xs={3} sm={true} className="mb-4">
-                          <Form.Group controlId={`skater-${stat}`}>
+                      {Object.keys(draft.weights[role]).map((stat) => (
+                        <Col
+                          key={stat}
+                          xs={role === "skater" ? 3 : undefined}
+                          sm={role === "skater" ? true : undefined}
+                          className="mb-4"
+                        >
+                          <Form.Group controlId={`${role}-${stat}`}>
                             <Form.Label>
                               {headers.find((header) => header.key === stat)
                                 ?.label || stat}
@@ -208,102 +276,75 @@ const ZScoreFilter = () => {
                             <Form.Control
                               type="number"
                               size="sm"
-                              name={stat}
-                              placeholder={`Enter Weight for ${
-                                headers.find((header) => header.key === stat)
-                                  ?.label || stat
-                              }`}
-                              value={updatedWeights.skater[stat]}
-                              onChange={(e) =>
-                                handleChange(e, "weights", "skater", stat)
-                              }
-                              onBlur={() =>
-                                handleBlur("weights", "skater", stat)
+                              step="any"
+                              value={draft.weights[role][stat]}
+                              onChange={(event) =>
+                                updateDraft(
+                                  "weights",
+                                  stat,
+                                  event.target.value,
+                                  role,
+                                )
                               }
                             />
                           </Form.Group>
                         </Col>
                       ))}
                     </Row>
-                  </Form.Group>
-                </Col>
-              </Row>
-              <Row className="mb-4">
-                <Col>
-                  <Form.Group controlId="goalieWeights">
-                    <Form.Label className="fw-bold mb-3">
-                      Goalie Stats
-                    </Form.Label>
-                    <Row>
-                      {Object.keys(updatedWeights.goalie).map((stat) => (
-                        <Col key={stat} className="mb-4">
-                          <Form.Group controlId={`goalie-${stat}`}>
-                            <Form.Label>
-                              {headers.find((header) => header.key === stat)
-                                ?.label || stat}
-                            </Form.Label>
-                            <Form.Control
-                              type="number"
-                              size="sm"
-                              name={stat}
-                              placeholder={`Enter Weight for ${
-                                headers.find((header) => header.key === stat)
-                                  ?.label || stat
-                              }`}
-                              value={updatedWeights.goalie[stat]}
-                              onChange={(e) =>
-                                handleChange(e, "weights", "goalie", stat)
-                              }
-                              onBlur={() =>
-                                handleBlur("weights", "goalie", stat)
-                              }
-                            />
-                          </Form.Group>
-                        </Col>
-                      ))}
-                    </Row>
-                  </Form.Group>
-                </Col>
-              </Row>
+                  </Col>
+                </Row>
+              ))}
+
               <Row>
                 <Col>
-                  <Form.Group controlId="seasonWeights">
-                    <Form.Label className="fw-bold mb-3">
-                      Summed Season
-                    </Form.Label>
-                    <Row>
-                      {Object.keys(updatedSeasonWeights).map((season) => (
-                        <Col key={season} className="mb-4">
-                          <Form.Group controlId={`season-${season}`}>
-                            <Form.Label>
-                              {getShortFormSeason(season)}
-                            </Form.Label>
-                            <Form.Control
-                              type="number"
-                              size="sm"
-                              name={season}
-                              placeholder={`Enter Weight for ${getShortFormSeason(
-                                season
-                              )}`}
-                              value={updatedSeasonWeights[season]}
-                              onChange={(e) =>
-                                handleChange(e, "seasonWeights", season)
-                              }
-                              onBlur={() => handleBlur("seasonWeights", season)}
-                            />
-                          </Form.Group>
-                        </Col>
-                      ))}
-                    </Row>
-                  </Form.Group>
+                  <Form.Label className="fw-bold mb-3">
+                    Summed Season
+                  </Form.Label>
+                  <Row>
+                    {Object.keys(draft.seasonWeights).map((season) => (
+                      <Col key={season} className="mb-4">
+                        <Form.Group controlId={`season-${season}`}>
+                          <Form.Label>{getShortFormSeason(season)}</Form.Label>
+                          <Form.Control
+                            type="number"
+                            size="sm"
+                            min="0"
+                            step="any"
+                            value={draft.seasonWeights[season]}
+                            onChange={(event) =>
+                              updateDraft(
+                                "seasonWeights",
+                                season,
+                                event.target.value,
+                              )
+                            }
+                          />
+                        </Form.Group>
+                      </Col>
+                    ))}
+                  </Row>
                 </Col>
               </Row>
             </Form>
           </Container>
         </Modal.Body>
         <Modal.Footer>
-          <Button size="sm" variant="primary" onClick={resetToDefaults}>
+          <Button
+            size="sm"
+            variant="outline-secondary"
+            onClick={resetToDefaults}
+          >
             Reset
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setShowModal(false)}
+          >
+            Cancel
+          </Button>
+          <Button size="sm" variant="primary" onClick={applyChanges}>
+            Apply
           </Button>
         </Modal.Footer>
       </Modal>

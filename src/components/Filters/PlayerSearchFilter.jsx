@@ -7,7 +7,7 @@ const PlayerSearchFilter = () => {
 
   return (
     <Col sm={3} lg="auto" className="mb-3">
-      <Form.Group>
+      <Form.Group controlId="playerSearchFilter">
         <Form.Label>Search Player</Form.Label>
         <Form.Control
           type="text"
