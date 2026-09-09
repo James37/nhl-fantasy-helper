@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "homepage": "https://james-37.github.io/nhl-fantasy-helper/",
+  "homepage": "https://james37.github.io/nhl-fantasy-helper/",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
