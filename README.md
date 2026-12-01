@@ -21,9 +21,12 @@ npm run build
 
 ## Player data refresh
 
-`npm run fetch` downloads regular-season skater and goalie data from the NHL
-Stats API for the seasons configured in
-`src/data/playerData/skaterScript.js`.
+`npm run fetch:current` downloads regular-season skater and goalie data for
+the season set in `src/data/currentSeason.js` and replaces that season in
+both bundled datasets. Run it manually when you want to update the stats.
+`npm run fetch` rebuilds all seasons configured in
+`src/data/playerData/skaterScript.js` and regenerates the missing-field
+reports.
 
 The refresh script:
 
@@ -31,8 +34,10 @@ The refresh script:
 - retries transient failures;
 - merges and validates each season;
 - refuses to replace tracked datasets after incomplete or invalid responses;
-- writes datasets and missing-field reports atomically.
+- replaces each output file atomically.
 
 The command uses the network and replaces large tracked JSON files. Review
 record counts, validation output, and the complete data diff before committing
-a refresh.
+a refresh. To publish an update, commit and push the refreshed datasets,
+then run `npm run deploy` to build and publish the snapshot to the
+`gh-pages` branch.

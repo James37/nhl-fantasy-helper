@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { currentSeasonId } from "../currentSeason.js";
 
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 const dataDirectory = moduleDirectory;
@@ -23,6 +24,7 @@ export const years = [
   "20232024",
   "20242025",
   "20252026",
+  currentSeasonId,
 ];
 
 const baseUrl = "https://api.nhle.com/stats/rest/en";
@@ -287,14 +289,18 @@ const processYearData = async (year, isGoalie, fetchOptions) => {
   return mergeDataByPlayerId(summaryData, biosData, realtimeData);
 };
 
-export const processAllYears = async (isGoalie = false, fetchOptions) => {
+export const processAllYears = async (
+  isGoalie = false,
+  fetchOptions,
+  requestedSeasons = years,
+) => {
   const data = {};
   const missingAttributes = [];
   const logger = fetchOptions?.logger ?? console;
   const role = isGoalie ? "goalie" : "skater";
 
   // Build and validate the complete in-memory replacement before writing files.
-  for (const year of years) {
+  for (const year of requestedSeasons) {
     logger.log(`[${role}] ${year}: fetching`);
     const yearData = await processYearData(year, isGoalie, fetchOptions);
     const errors = validateSeasonData(yearData, year, { isGoalie });
@@ -341,40 +347,54 @@ const writeOutput = async (fileName, data, recordCount, logger) => {
   logger.log(`[write] ${label}: complete`);
 };
 
-export const refreshPlayerData = async (fetchOptions = {}) => {
+export const refreshPlayerData = async (
+  fetchOptions = {},
+  { currentSeasonOnly = false, outputDirectory = dataDirectory } = {},
+) => {
   const logger = fetchOptions.logger ?? console;
   logger.log("Starting NHL player data refresh");
 
-  // Both roles must finish fetching and validation before output begins. The
-  // missing-field reports come from that same validated snapshot.
+  // Both roles must finish fetching and validation before output begins.
+  const requestedSeasons = currentSeasonOnly ? [currentSeasonId] : years;
   const [skaters, goalies] = await Promise.all([
-    processAllYears(false, fetchOptions),
-    processAllYears(true, fetchOptions),
+    processAllYears(false, fetchOptions, requestedSeasons),
+    processAllYears(true, fetchOptions, requestedSeasons),
   ]);
 
   const outputs = [
-    ["skaterData.json", skaters.data, countSeasonRecords(skaters.data)],
-    ["goalieData.json", goalies.data, countSeasonRecords(goalies.data)],
-    [
-      "playersMissingAttributes.json",
-      skaters.missingAttributes,
-      skaters.missingAttributes.length,
-    ],
-    [
-      "goaliesMissingAttributes.json",
-      goalies.missingAttributes,
-      goalies.missingAttributes.length,
-    ],
+    ["skaterData.json", skaters.data],
+    ["goalieData.json", goalies.data],
   ];
 
+  // Read both existing snapshots before writing either one.
+  const dataOutputs = await Promise.all(
+    outputs.map(async ([fileName, data]) => {
+      const outputPath = path.join(outputDirectory, fileName);
+      const snapshot = currentSeasonOnly
+        ? { ...JSON.parse(await fs.readFile(outputPath, "utf8")), ...data }
+        : data;
+      return [outputPath, snapshot, countSeasonRecords(snapshot)];
+    }),
+  );
+
+  if (!currentSeasonOnly) {
+    dataOutputs.push(
+      [
+        path.join(outputDirectory, "playersMissingAttributes.json"),
+        skaters.missingAttributes,
+        skaters.missingAttributes.length,
+      ],
+      [
+        path.join(outputDirectory, "goaliesMissingAttributes.json"),
+        goalies.missingAttributes,
+        goalies.missingAttributes.length,
+      ],
+    );
+  }
+
   await Promise.all(
-    outputs.map(([fileName, data, recordCount]) =>
-      writeOutput(
-        path.join(dataDirectory, fileName),
-        data,
-        recordCount,
-        logger,
-      ),
+    dataOutputs.map(([outputPath, data, recordCount]) =>
+      writeOutput(outputPath, data, recordCount, logger),
     ),
   );
 
@@ -385,9 +405,17 @@ const isMainModule =
   process.argv[1] &&
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
+const runRefresh = async (args) => {
+  const currentSeasonOnly = args.length === 1 && args[0] === "--current-season";
+  if (args.length && !currentSeasonOnly) {
+    throw new Error("Usage: npm run fetch or npm run fetch:current");
+  }
+  await refreshPlayerData({}, { currentSeasonOnly });
+};
+
 if (isMainModule) {
   // A nonzero exit makes refresh failures visible to shell scripts and CI.
-  refreshPlayerData().catch((error) => {
+  runRefresh(process.argv.slice(2)).catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });

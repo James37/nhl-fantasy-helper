@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import App from "./App";
+import { currentSeasonId } from "./data/currentSeason";
+import { getShortFormSeason } from "./util/utilFunctions";
 
 describe("App ranking table", () => {
   it("uses standard headers and hides redundant P/GP in per-game mode", async () => {
@@ -9,6 +11,9 @@ describe("App ranking table", () => {
     render(<App />);
     const table = screen.getByRole("table");
 
+    expect(screen.getByLabelText("Season")).toHaveValue(currentSeasonId);
+    expect(within(table).getAllByText(getShortFormSeason(currentSeasonId))[0])
+      .toHaveClass("fw-bold");
     expect(screen.getByLabelText("Current Team")).toBeInTheDocument();
     expect(within(table).getByText("Mean Player")).toBeInTheDocument();
     expect(

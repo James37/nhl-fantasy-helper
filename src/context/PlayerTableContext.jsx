@@ -5,6 +5,7 @@ import defaultPositionMultipliers from "../data/defaultPositionMultipliers.json"
 import defaultRankingEligibility from "../data/defaultRankingEligibility.json";
 import defaultSeasonWeights from "../data/defaultSeasonWeights.json";
 import defaultWeights from "../data/defaultWeights.json";
+import { currentSeasonId } from "../data/currentSeason";
 
 const PlayerTableContext = createContext();
 
@@ -25,7 +26,7 @@ const PlayerTableProvider = ({ children }) => {
     selectedTeam: "",
     minGamesPlayed: 0,
     searchTerm: "",
-    selectedSeason: "20252026",
+    selectedSeason: currentSeasonId,
     compareSelected: false,
     sumSeasons: false,
     statsPerGame: false,

@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist",
-    "fetch": "node src/data/playerData/skaterScript.js"
+    "fetch": "node src/data/playerData/skaterScript.js",
+    "fetch:current": "npm run fetch -- --current-season"
   },
   "dependencies": {
     "bootstrap": "^5.3.8",

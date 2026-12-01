@@ -181,7 +181,7 @@ A season absent from the season-weight configuration currently falls back to wei
 
 Ranking assumes each record has a stable numeric `playerId`, numeric `seasonId`, `positionCode` (`G` denotes a goalie), games played, role-appropriate statistics, and metadata used by filters. Missing category values are supported as described above; malformed identity or exposure fields should be rejected during ingestion rather than repaired during ranking.
 
-The checked-in JSON is runtime data. `npm run fetch` must not write any output until every requested page and season has been fetched and validated. Transient requests have bounded retries, client errors fail immediately, writes use temporary-file replacement, and failures exit nonzero. Never refresh data as an incidental part of ranking work.
+The checked-in JSON is bundled with the app. `npm run fetch:current` replaces only the configured current season in both role datasets. `npm run fetch` rebuilds the full set of configured seasons. Both commands validate every requested page and season before writing, retry transient failures, and use temporary-file replacement for each output. A new deployment publishes the new snapshot.
 
 ## Tests and change protocol
 

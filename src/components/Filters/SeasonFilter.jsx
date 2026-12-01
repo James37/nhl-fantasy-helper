@@ -1,6 +1,9 @@
 import { useContext } from "react";
 import { Col, Form } from "react-bootstrap";
 import { PlayerTableContext } from "../../context/PlayerTableContext";
+import defaultSeasonWeights from "../../data/defaultSeasonWeights.json";
+
+const seasons = Object.keys(defaultSeasonWeights).sort().reverse();
 
 const SeasonFilter = () => {
   const { filterOptions, setFilterOptions } = useContext(PlayerTableContext);
@@ -21,11 +24,11 @@ const SeasonFilter = () => {
           size="sm"
         >
           <option value="">All</option>
-          <option value="20252026">2025-2026</option>
-          <option value="20242025">2024-2025</option>
-          <option value="20232024">2023-2024</option>
-          <option value="20222023">2022-2023</option>
-          <option value="20212022">2021-2022</option>
+          {seasons.map((season) => (
+            <option key={season} value={season}>
+              {season.slice(0, 4)}-{season.slice(4)}
+            </option>
+          ))}
         </Form.Control>
       </Form.Group>
     </Col>

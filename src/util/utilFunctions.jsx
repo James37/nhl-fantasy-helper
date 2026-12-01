@@ -1,4 +1,5 @@
 import { Form } from "react-bootstrap";
+import { currentSeasonId } from "../data/currentSeason";
 
 export const getCombinedSeasonId = (records) => {
   // Find the min and max seasonId
@@ -58,7 +59,7 @@ export const formatValue = (
   // SeasonId: Format bold for current season
   if (headerKey === "seasonId" && value) {
     return (
-      <span className={value === 20252026 ? "fw-bold" : ""}>
+      <span className={value === Number(currentSeasonId) ? "fw-bold" : ""}>
         {getShortFormSeason(value)}
       </span>
     );
